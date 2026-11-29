@@ -191,6 +191,9 @@ export const auth = betterAuth({
     // Preview sits behind Coolify's proxy, whose x-forwarded-proto makes the
     // derived scheme https. allowedHosts bounds a forged x-forwarded-host.
     trustedProxyHeaders: env.PREVIEW_MODE,
+    ...((env.AUTH_IP_HEADERS?.length ?? 0) > 0 && {
+      ipAddress: { ipAddressHeaders: env.AUTH_IP_HEADERS },
+    }),
     // Browsers drop Secure cookies on plain HTTP, so an http:// extra origin
     // (a NAS on the LAN) turns the flag off. Unset: Better Auth's default.
     useSecureCookies: env.TRUSTED_ORIGINS.some((origin) =>

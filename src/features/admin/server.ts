@@ -2,7 +2,7 @@
 
 import { redirect } from "@tanstack/react-router"
 import { createServerFn } from "@tanstack/react-start"
-import { count, eq, or } from "drizzle-orm"
+import { count, eq, or, sql } from "drizzle-orm"
 import z from "zod"
 import { db } from "@/db"
 import { sessions, users } from "@/db/schema"
@@ -30,44 +30,56 @@ export const getUserCount = createServerFn({ method: "GET" }).handler(
 export const setupAdmin = createServerFn({ method: "POST" })
   .validator(setupFieldsSchema)
   .handler(async ({ data }) => {
-    const userCount = await getUserCount()
-    if (userCount > 0) {
-      throw redirect({ to: "/login" })
-    }
-
-    const result = await auth.api
-      .signUpEmail({
-        body: {
-          email: data.email,
-          password: data.password,
-          // Display names are only ever set in Settings; "" means unset and
-          // the email-prefix fallback covers it (spec §5.12).
-          name: "",
-        },
-      })
-      .catch((error: unknown) => {
-        throw translateAuthError(error, m.auth_setup_failed())
-      })
-
-    if (!result.user) {
-      throw new Error(m.auth_setup_failed())
-    }
-
-    await db
-      .update(users)
-      .set({ role: "admin" })
-      .where(eq(users.id, result.user.id))
-
-    // The sign-up session was minted before the promotion, so its cookie
-    // cache would report role "user" for up to five minutes. Drop it and
-    // sign in fresh — tanstackStartCookies copies the new session cookie
-    // onto this server-function response, so the browser leaves /setup
-    // already authenticated as admin.
-    await db.delete(sessions).where(eq(sessions.userId, result.user.id))
-    await auth.api.signInEmail({
-      body: { email: data.email, password: data.password },
+    // Two concurrent /setup posts could both see zero users and both become
+    // admin. A transaction-scoped advisory lock serialises them: the second
+    // waits, then sees the first account and is sent to /login.
+    await db.transaction(async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(${SETUP_LOCK_KEY})`)
+      const [existing] = await tx.select({ count: count() }).from(users)
+      if (existing.count > 0) {
+        throw redirect({ to: "/login" })
+      }
+      await createFirstAdmin(data)
     })
   })
+
+// Arbitrary constant shared by every instance that runs /setup.
+const SETUP_LOCK_KEY = 7_420_311
+
+async function createFirstAdmin(data: { email: string; password: string }) {
+  const result = await auth.api
+    .signUpEmail({
+      body: {
+        email: data.email,
+        password: data.password,
+        // Display names are only ever set in Settings; "" means unset and
+        // the email-prefix fallback covers it (spec §5.12).
+        name: "",
+      },
+    })
+    .catch((error: unknown) => {
+      throw translateAuthError(error, m.auth_setup_failed())
+    })
+
+  if (!result.user) {
+    throw new Error(m.auth_setup_failed())
+  }
+
+  await db
+    .update(users)
+    .set({ role: "admin" })
+    .where(eq(users.id, result.user.id))
+
+  // The sign-up session was minted before the promotion, so its cookie
+  // cache would report role "user" for up to five minutes. Drop it and
+  // sign in fresh — tanstackStartCookies copies the new session cookie
+  // onto this server-function response, so the browser leaves /setup
+  // already authenticated as admin.
+  await db.delete(sessions).where(eq(sessions.userId, result.user.id))
+  await auth.api.signInEmail({
+    body: { email: data.email, password: data.password },
+  })
+}
 
 export const getAllUsers = createServerFn({ method: "GET" })
   .middleware([adminMiddleware])

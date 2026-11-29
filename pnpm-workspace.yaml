@@ -10,3 +10,9 @@ minimumReleaseAgeExclude:
   - '@better-auth/telemetry@1.7.16'
   - better-auth@1.7.16
   - better-call@1.4.5
+
+# Security fixes not yet picked up by @tanstack/router-core (GHSA-f86p-h4j2-7qgj,
+# GHSA-9wx9-5pv9-3349). Keep inside the 1.6 line the router was built against.
+overrides:
+  seroval: ~1.6.12
+  seroval-plugins: ~1.6.12

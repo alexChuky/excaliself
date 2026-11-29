@@ -40,6 +40,10 @@ export const env = createEnv({
         z.url({ protocol: /^https?$/ }).transform((url) => new URL(url).origin),
       ),
     ),
+    // Request headers Better Auth reads the client IP from for its rate limits,
+    // e.g. "x-real-ip" behind a reverse proxy that overwrites it. Unset: Better
+    // Auth's default (x-forwarded-for, which it ignores when it holds a chain).
+    AUTH_IP_HEADERS: list(),
     PREVIEW_MODE: flag(),
     // Comma-separated host patterns a preview answers on, e.g.
     // "*.draw.example.com". Auth refuses any other host.
